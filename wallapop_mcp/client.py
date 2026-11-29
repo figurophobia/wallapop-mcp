@@ -985,6 +985,11 @@ class Wallapop:
             "condition": cond,
             "price_amount": new_price,
         }
+        # Categories without brand/model/color (e.g. fashion) answer 400 when
+        # they are sent empty; publish omits them too.
+        for key in ("brand", "model", "color"):
+            if not attributes[key]:
+                del attributes[key]
 
         images = raw.get("images")
         if not isinstance(images, list) or not images or any(not isinstance(img, dict) or not img.get("id") for img in images):

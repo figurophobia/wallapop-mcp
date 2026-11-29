@@ -1465,6 +1465,15 @@ def test_edit_item_preserves_the_current_state(fake):
     assert body["location"]["longitude"] == -3.7038
 
 
+def test_edit_item_omits_empty_brand_model_color(fake):
+    fake.owned_item = {k: v for k, v in RAW_OWNED_ITEM.items() if k not in ("brand", "model", "color")}
+    resp = Wallapop(token="tk").edit_item(RAW_ITEM["id"], description="nueva")
+    assert resp.ok
+    attributes = next(c for c in fake.calls if c[0] == "PUT")[3]["attributes"]
+    assert attributes["description"] == "nueva"
+    assert not {"brand", "model", "color"} & set(attributes)
+
+
 def test_edit_item_does_not_enable_shipping(fake):
     fake.owned_item = {**RAW_OWNED_ITEM, "shipping": {"item_is_shippable": False, "user_allows_shipping": False}}
     client = Wallapop(token="tk")
