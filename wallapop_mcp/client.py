@@ -47,6 +47,13 @@ CENT = Decimal("0.01")
 #: truncated. This is a local validation limit, not a documented API limit.
 MAX_PRICE = Decimal("99999999.99")
 
+# Delivery cost configurations. These are global constants of the Wallapop web
+# client (its upload form sends one of them as ``delivery.cost_configuration_id``),
+# not per-account values: BUYER_PAYS is the default "buyer pays shipping"
+# option and SELLER_PAYS is "free shipping, paid by the seller".
+COST_CONFIGURATION_BUYER_PAYS = "814429d6-7844-471d-97af-196cd4020f26"
+COST_CONFIGURATION_SELLER_PAYS = "04cf65ea-42f5-11ed-b878-0242ac120002"
+
 
 def price_amount(value: Any) -> float:
     """Convert a price into a validated amount, keeping the cents.
@@ -959,12 +966,13 @@ class Wallapop:
         cost_cfg = None
         if allowed_by_user:
             # the cost configuration is only meaningful for a shipping item:
-            # it is account specific and must never be guessed.
-            cost_cfg = shipping.get("cost_configuration_id") or self._cost_configuration_id()
+            # an edit keeps the listing's own choice and never falls back to a
+            # default, which could switch a seller-pays listing to buyer-pays.
+            cost_cfg = shipping.get("cost_configuration_id") or self._cost_configuration_id(default=None)
             if not cost_cfg:
                 return refuse(
                     "the item ships but its delivery cost_configuration_id cannot be inferred; "
-                    "it is account specific and must never be guessed"
+                    "it is not replaced by a default on edit"
                 )
 
         loc = raw.get("location") if isinstance(raw.get("location"), dict) else {}
@@ -1109,10 +1117,10 @@ class Wallapop:
            an unsupported attribute can cause ``400 INVALID_ATTRIBUTE``.
 
         The seller location is taken from ``GET /users/me``; the delivery
-        ``cost_configuration_id`` is the account's constant (returned by
-        published items' ``shipping``).  It is *account specific*: when it
-        cannot be inferred the publish is refused with a clear error instead
-        of guessing a value (pass ``cost_configuration_id=`` to provide it).
+        ``cost_configuration_id`` is copied from one of the account's
+        listings, or defaults to :data:`COST_CONFIGURATION_BUYER_PAYS` for an
+        account without listings. When the account's listings cannot be read
+        the publish is refused (pass ``cost_configuration_id=`` to provide it).
 
         Set ``shipping_allowed=False`` for an in-person-only listing. Its
         delivery payload contains only ``allowed_by_user: false``; shipping
@@ -1159,10 +1167,10 @@ class Wallapop:
                 0,
                 {
                     "error_message": (
-                        "cannot infer the delivery cost_configuration_id of this account: "
-                        "it is account specific and must never be guessed. Pass "
-                        "cost_configuration_id=... (the shipping.cost_configuration_id of "
-                        "any of your published items)."
+                        "cannot read this account's listings to pick the delivery "
+                        "cost_configuration_id. Pass cost_configuration_id=... "
+                        f"({COST_CONFIGURATION_BUYER_PAYS} = buyer pays shipping, "
+                        f"{COST_CONFIGURATION_SELLER_PAYS} = seller pays)."
                     ),
                 },
                 False,
@@ -1424,28 +1432,31 @@ class Wallapop:
             status == 401,
         )
 
-    def _cost_configuration_id(self) -> Optional[str]:
-        """Our account's delivery cost configuration UUID, if it can be inferred.
+    def _cost_configuration_id(self, default: Optional[str] = COST_CONFIGURATION_BUYER_PAYS) -> Optional[str]:
+        """The delivery cost configuration UUID to use for a shipping listing.
 
-        The value is **account specific**: it is read from the ``shipping``
-        block of any item this account has published.  It is never hardcoded:
-        when it cannot be inferred ``None`` is returned and the caller has to
-        decide what to do (see :meth:`publish` and :meth:`edit_item`).
+        It is read from the ``shipping`` block of an item this account has
+        published, which keeps a seller's existing choice (for instance free
+        shipping). An account with no such listing gets ``default``
+        (:data:`COST_CONFIGURATION_BUYER_PAYS`, the web upload form's default).
+        ``None`` is returned only when the account itself cannot be read.
         """
         uid = self.user.get("id") or ""
         if not uid:
             me = self._authed("GET", "/users/me")
             if me.ok and isinstance(me.data, dict):
                 uid = me.data.get("id") or ""
-        if uid:
-            items = self._authed("GET", f"/users/{uid}/items", params={"page": 0, "max_items": 25})
-            if items.ok and isinstance(items.data, dict):
-                for it in items.data.get("data") or []:
-                    shipping = (it or {}).get("shipping") or {}
-                    cfg = shipping.get("cost_configuration_id")
-                    if cfg:
-                        return str(cfg)
-        return None
+        if not uid:
+            return None
+        items = self._authed("GET", f"/users/{uid}/items", params={"page": 0, "max_items": 25})
+        if not (items.ok and isinstance(items.data, dict)):
+            return None
+        for it in items.data.get("data") or []:
+            shipping = (it or {}).get("shipping") or {}
+            cfg = shipping.get("cost_configuration_id")
+            if cfg:
+                return str(cfg)
+        return default
 
     def conversation_thread(self, conversation_id: str) -> Response:
         """Fetch the full message thread (messages, item, with_user) for a conversation."""

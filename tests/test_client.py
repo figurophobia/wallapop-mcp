@@ -1388,13 +1388,41 @@ def test_publish_says_the_photo_was_not_sent_when_it_could_not_be_read(fake, mon
     assert resp.data["outcome"] == "not_sent"
 
 
-def test_publish_refuses_to_guess_the_cost_configuration(fake, monkeypatch, tmp_path):
-    fake.published_items = {"data": [{"id": "x", "shipping": {"item_is_shippable": True}}]}
+@pytest.mark.parametrize("listings", [
+    {"data": []},
+    {"data": [{"id": "x", "shipping": {"item_is_shippable": True}}]},
+])
+def test_publish_defaults_to_buyer_pays_without_a_listing_to_copy(fake, monkeypatch, tmp_path, listings):
+    fake.published_items = listings
+    calls_raw = []
+
+    def fake_raw(method, url, raw_body=None, **kwargs):
+        calls_raw.append(raw_body)
+        return 200, {"id": "first-item"}
+
+    monkeypatch.setattr(client_mod, "http_request_raw", fake_raw)
+    photo = tmp_path / "p.jpg"
+    photo.write_bytes(b"jpeg")
+    resp = Wallapop(token="tk").publish([str(photo)], "T", 5.0)
+    assert resp.ok
+    delivery = published_item_json(calls_raw[0])["delivery"]
+    assert delivery["cost_configuration_id"] == client_mod.COST_CONFIGURATION_BUYER_PAYS
+
+
+def test_publish_refuses_when_the_account_listings_cannot_be_read(fake, monkeypatch, tmp_path):
     calls_raw = []
     monkeypatch.setattr(client_mod, "http_request_raw", lambda *a, **k: calls_raw.append(a))
     photo = tmp_path / "p.jpg"
     photo.write_bytes(b"jpeg")
     client = Wallapop(token="tk")
+    authed = client._authed
+
+    def failing_items(method, path, *args, **kwargs):
+        if path.endswith("/items"):
+            return http_mod.Response(500, {}, False, False)
+        return authed(method, path, *args, **kwargs)
+
+    monkeypatch.setattr(client, "_authed", failing_items)
     resp = client.publish([str(photo)], "T", 5.0)
     assert not resp.ok
     assert "cost_configuration_id" in resp.data["error_message"]

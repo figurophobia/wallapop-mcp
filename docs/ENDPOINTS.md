@@ -719,8 +719,11 @@ Only two fields: **`image`** (the photo, generic filename) and **`item`** (JSON)
 - `location` = the seller's **non-approximated** lat/lon, taken from
   `GET /api/v3/users/me` (`location.approximated_latitude`, `.approximated_longitude`,
   `.approximated_location`).
-- `delivery.cost_configuration_id` is a **per-account constant UUID** (the same
-  as `shipping.cost_configuration_id` of any listing the user published).
+- `delivery.cost_configuration_id` is one of two **global constants** of the web
+  client (its upload form maps "who pays shipping" to them):
+  `814429d6-7844-471d-97af-196cd4020f26` = `BUYER_PAYS` (default) and
+  `04cf65ea-42f5-11ed-b878-0242ac120002` = `SELLER_PAYS` (free shipping). Listings
+  echo it back as `shipping.cost_configuration_id`.
 - `upload_id` = client-generated UUID (the same `mode.upload.id`).
 - `color` must be omitted on color-less categories (see
   `docs/multi-photo-upload.md`).
@@ -733,7 +736,7 @@ Only two fields: **`image`** (the photo, generic filename) and **`item`** (JSON)
 **Implementation — pure API, no browser**: `Wallapop.publish()` (`client.py`)
 replicates that multipart (photo + `item` JSON) over plain HTTP. It fills
 `location` from `GET /users/me`, `cost_configuration_id` from any published item
-of the account (with a known fallback) and `upload_id` with a fresh UUID. Extra
+of the account (falling back to `BUYER_PAYS` when the account has none) and `upload_id` with a fresh UUID. Extra
 photos go through `picture2`. Verified live: 200 `{"id":...}`, the listing shows
 up published with its photos. It is the default mode of `wallapop publish`;
 `--mode browser` keeps the Playwright wizard.
