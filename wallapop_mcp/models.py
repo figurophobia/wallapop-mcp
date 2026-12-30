@@ -71,20 +71,23 @@ def extract_currency(raw: dict) -> str:
 
 
 def extract_shipping(raw: dict) -> bool:
+    """Eligibility alone does not mean the seller offers delivery."""
     shipping = raw.get("shipping")
-    if isinstance(shipping, dict):
-        for key in ("item_is_shippable", "isItemShippable", "is_shippable", "itemShippable"):
-            if shipping.get(key) is True:
-                return True
-        for key in ("user_allows_shipping", "isShippingAllowedByUser"):
-            if shipping.get(key) is True:
-                return True
-    for key in ("is_shippable", "shipping_available", "can_ship"):
-        if raw.get(key) is True:
-            return True
-    if (raw.get("flags") or {}).get("shipping") is True:
-        return True
-    return False
+    shipping = shipping if isinstance(shipping, dict) else {}
+    support = raw.get("supports_shipping")
+    flags = raw.get("flags")
+    eligibility = [shipping.get(k) for k in (
+        "item_is_shippable", "isItemShippable", "is_shippable", "itemShippable"
+    )]
+    availability = [
+        support.get("flag") if isinstance(support, dict) else support,
+        flags.get("shipping") if isinstance(flags, dict) else None,
+        *(shipping.get(k) for k in ("user_allows_shipping", "isShippingAllowedByUser", "allowed_by_user")),
+        *(raw.get(k) for k in ("is_shippable", "shipping_available", "can_ship")),
+    ]
+    if any(value is False for value in eligibility + availability):
+        return False
+    return any(value is True for value in availability)
 
 
 def extract_images(raw: dict) -> list[str]:
