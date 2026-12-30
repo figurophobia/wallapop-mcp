@@ -9,6 +9,7 @@ from wallapop_mcp.models import (
     OfferEvent,
     deep_find,
     extract_items,
+    extract_shipping,
     normalize_item,
     offer_state_summary,
     parse_offer_events,
@@ -95,7 +96,7 @@ RAW_ITEM = {
     "title": {"original": "Nintendo DS Lite Blanca + Funda"},
     "price": {"amount": 45.0, "currency": "EUR"},
     "user": {"id": "wz0123456789", "micro_name": "Daniel"},
-    "shipping": {"item_is_shippable": True},
+    "shipping": {"item_is_shippable": True, "user_allows_shipping": True},
     "location": {"city": "Barcelona"},
     "web_slug": "nintendo-ds-lite-blanca-funda-v6gpwy9d476e",
     "tag_highlights": [],
@@ -342,3 +343,17 @@ def test_parse_sdui_transactions_ignores_headers():
     titles = [i["title"] for i in items]
     assert "2025" not in titles
     assert "Abril" not in titles
+
+def test_shipping_requires_more_than_category_eligibility():
+    raw = {"shipping": {"item_is_shippable": True}}
+    assert not extract_shipping(raw)
+    raw["shipping"]["user_allows_shipping"] = False
+    raw["supports_shipping"] = {"flag": False}
+    assert not extract_shipping(raw)
+    raw["supports_shipping"]["flag"] = True
+    assert not extract_shipping(raw)
+    raw["shipping"]["user_allows_shipping"] = True
+    assert extract_shipping(raw)
+    raw["supports_shipping"]["flag"] = False
+    assert not extract_shipping(raw)
+    assert not extract_shipping({"shipping": {"item_is_shippable": False, "allowed_by_user": True}})
